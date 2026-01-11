@@ -308,7 +308,7 @@ static int dptxport_call_set_active_lane_count(struct apple_epic_service *servic
 		dptx->phy_ops.dp.lanes = lane_count;
 		// Use dptx phy index > 3 as indication for dptx-phy or
 		// lpdptx-phy and configure the number of lanes for those
-		dptx->phy_ops.dp.set_lanes = (dcp->dptx_phy > 3);
+		dptx->phy_ops.dp.set_lanes = 0; // XXX(dcp->dptx_phy > 3);
 		break;
 	default:
 		dev_err(dcp->dev, "set_active_lane_count: invalid lane count:%llu\n", lane_count);
@@ -570,6 +570,7 @@ static int dptxport_call(struct apple_epic_service *service, u32 idx,
 static void dptxport_init(struct apple_epic_service *service, const char *name,
 			  const char *class, s64 unit)
 {
+	pr_info("%s: name=%s class=%s unit=%lld\n", __func__, name, class, unit);
 
 	if (strcmp(name, "dcpdptx-port-epic"))
 		return;

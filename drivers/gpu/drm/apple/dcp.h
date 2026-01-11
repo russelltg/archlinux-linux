@@ -35,7 +35,7 @@ int dcp_set_crc(struct drm_crtc *crtc, bool enabled);
 int dcp_crtc_atomic_check(struct drm_crtc *crtc, struct drm_atomic_state *state);
 int dcp_get_connector_type(struct platform_device *pdev);
 void dcp_link(struct platform_device *pdev, struct apple_crtc *apple,
-	      struct apple_connector *connector);
+	      struct apple_connector *connector, int conn_id);
 int dcp_start(struct platform_device *pdev);
 int dcp_wait_ready(struct platform_device *pdev, u64 timeout);
 void dcp_flush(struct drm_crtc *crtc, struct drm_atomic_state *state);
@@ -53,8 +53,8 @@ bool dcp_crtc_mode_fixup(struct drm_crtc *crtc,
 void dcp_set_dimensions(struct apple_dcp *dcp);
 void dcp_send_message(struct apple_dcp *dcp, u8 endpoint, u64 message);
 
-int dcp_dptx_connect_oob(struct platform_device *pdev, u32 port);
-int dcp_dptx_disconnect_oob(struct platform_device *pdev, u32 port);
+int dcp_dptx_connect_oob(struct platform_device *pdev, u32 port, u32 dptx_phy);
+int dcp_dptx_disconnect_oob(struct platform_device *pdev, u32 port, u32 dptx_phy);
 
 int iomfb_start_rtkit(struct apple_dcp *dcp);
 void iomfb_shutdown(struct apple_dcp *dcp);

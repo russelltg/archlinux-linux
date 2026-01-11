@@ -170,8 +170,8 @@ void dcp_set_dimensions(struct apple_dcp *dcp)
 	}
 
 	/* Set the connector info */
-	if (dcp->connector) {
-		struct drm_connector *connector = &dcp->connector->base;
+	if (dcp->connectors[0]) {
+		struct drm_connector *connector = &dcp->connectors[0]->base;
 
 		mutex_lock(&connector->dev->mode_config.mutex);
 		connector->display_info.width_mm = width_mm;
@@ -251,14 +251,17 @@ static void dcp_recv_msg(void *cookie, u8 endpoint, u64 message)
 static void dcp_rtk_crashed(void *cookie, const void *crashlog, size_t crashlog_size)
 {
 	struct apple_dcp *dcp = cookie;
+	int i;
 
 	dcp->crashed = true;
 	dev_err(dcp->dev, "DCP has crashed\n");
-	if (dcp->connector) {
-		dcp->connector->connected = 0;
-		drm_edid_free(dcp->connector->drm_edid);
-		dcp->connector->drm_edid = NULL;
-		schedule_work(&dcp->connector->hotplug_wq);
+	for (i = 0; i < ARRAY_SIZE(dcp->connectors); i++) {
+		if (!dcp->connectors[i])
+			continue;
+		dcp->connectors[i]->connected = 0;
+		drm_edid_free(dcp->connectors[i]->drm_edid);
+		dcp->connectors[i]->drm_edid = NULL;
+		schedule_work(&dcp->connectors[i]->hotplug_wq);
 	}
 	complete(&dcp->start_done);
 }
@@ -335,6 +338,7 @@ int dcp_crtc_atomic_check(struct drm_crtc *crtc, struct drm_atomic_state *state)
 	struct drm_plane *plane;
 	struct drm_crtc_state *crtc_state;
 	int plane_idx, plane_count = 0;
+	int i;
 	bool needs_modeset;
 
 	if (dcp->crashed)
@@ -343,9 +347,21 @@ int dcp_crtc_atomic_check(struct drm_crtc *crtc, struct drm_atomic_state *state)
 	crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
 
 	needs_modeset = drm_atomic_crtc_needs_modeset(crtc_state) || !dcp->valid_mode;
-	if (!needs_modeset && !dcp->connector->connected) {
-		dev_err(dcp->dev, "crtc_atomic_check: disconnected but no modeset\n");
-		return -EINVAL;
+	for (i = 0; i < ARRAY_SIZE(dcp->connectors); i++) {
+		// struct drm_connector_state *conn_state;
+
+		if (!dcp->connectors[i])
+			continue;
+
+		// conn_state = drm_atomic_get_connector_state(state, &dcp->connectors[i]->base);
+		// if (conn_state->crtc != crtc)
+		// 	continue;
+
+
+		if (!needs_modeset && !dcp->connectors[i]->connected) {
+			dev_err(dcp->dev, "crtc_atomic_check: disconnected but no modeset\n");
+			return -EINVAL;
+		}
 	}
 
 	for_each_new_plane_in_state(state, plane, new_state, plane_idx) {
@@ -373,7 +389,7 @@ int dcp_get_connector_type(struct platform_device *pdev)
 
 #define DPTX_CONNECT_TIMEOUT msecs_to_jiffies(2000)
 
-static int dcp_dptx_connect(struct apple_dcp *dcp, u32 port)
+static int dcp_dptx_connect(struct apple_dcp *dcp, u32 port, u32 dptx_phy)
 {
 	int ret = 0;
 
@@ -395,7 +411,7 @@ static int dcp_dptx_connect(struct apple_dcp *dcp, u32 port)
 
 	reinit_completion(&dcp->dptxport[port].linkcfg_completion);
 	dcp->dptxport[port].atcphy = dcp->phy;
-	dptxport_connect(dcp->dptxport[port].service, 0, dcp->dptx_phy, dcp->dptx_die);
+	dptxport_connect(dcp->dptxport[port].service, 0, dptx_phy, dcp->dptx_die);
 	dptxport_request_display(dcp->dptxport[port].service);
 	dcp->dptxport[port].connected = true;
 
@@ -446,17 +462,19 @@ static int dcp_dptx_disconnect(struct apple_dcp *dcp, u32 port)
 	return 0;
 }
 
-int dcp_dptx_connect_oob(struct platform_device *pdev, u32 port)
+int dcp_dptx_connect_oob(struct platform_device *pdev, u32 port, u32 dptx_phy)
 {
+	pr_info("%s(port=%d, dptx_phy=%d)\n", __func__, port, dptx_phy);
 	struct apple_dcp *dcp = platform_get_drvdata(pdev);
-	return dcp_dptx_connect(dcp, port);
+	return dcp_dptx_connect(dcp, port, dptx_phy);
 }
 
-int dcp_dptx_disconnect_oob(struct platform_device *pdev, u32 port)
+int dcp_dptx_disconnect_oob(struct platform_device *pdev, u32 port, u32 dptx_phy)
 {
+	pr_info("%s(port=%d, dptx_phy=%d)\n", __func__, port, dptx_phy);
 	struct apple_dcp *dcp = platform_get_drvdata(pdev);
 
-	disconnected_hpd_event(dcp->connector);
+	disconnected_hpd_event(dcp->connectors[port]);
 
 	if (dcp->avep)
 		av_service_disconnect(dcp);
@@ -487,18 +505,19 @@ static irqreturn_t dcp_dp2hdmi_hpd(int irq, void *data)
 	}
 
 	if (connected)
-		dcp_dptx_connect(dcp, 0);
+		dcp_dptx_connect(dcp, 0, dcp->connectors[0]->dptx_phy);
 
 	return IRQ_HANDLED;
 }
 
 void dcp_link(struct platform_device *pdev, struct apple_crtc *crtc,
-	      struct apple_connector *connector)
+	      struct apple_connector *connector, int conn_id)
 {
+	pr_info("%s(conn_id=%d)\n", __func__, conn_id);
 	struct apple_dcp *dcp = platform_get_drvdata(pdev);
 
 	dcp->crtc = crtc;
-	dcp->connector = connector;
+	dcp->connectors[conn_id] = connector;
 }
 
 int dcp_start(struct platform_device *pdev)
@@ -581,7 +600,7 @@ static int dcp_enable_dp2hdmi_hpd(struct apple_dcp *dcp)
 		dev_info(dcp->dev, "%s: DP2HDMI HPD connected:%d\n", __func__, connected);
 
 		if (connected)
-			dcp_dptx_connect(dcp, 0);
+			dcp_dptx_connect(dcp, 0, dcp->connectors[0]->dptx_phy);
 	}
 
 	if (dcp->hdmi_hpd_irq)
@@ -639,7 +658,7 @@ void dcp_poweron(struct platform_device *pdev)
 		dev_info(dcp->dev, "%s: DP2HDMI HPD connected:%d\n", __func__, connected);
 
 		if (connected)
-			dcp_dptx_connect(dcp, 0);
+			dcp_dptx_connect(dcp, 0, dcp->connectors[0]->dptx_phy);
 	}
 
 	switch (dcp->fw_compat) {
@@ -680,7 +699,7 @@ void dcp_poweroff(struct platform_device *pdev)
 	if (dcp->hdmi_hpd) {
 		bool connected = gpiod_get_value_cansleep(dcp->hdmi_hpd);
 		if (!connected) {
-			disconnected_hpd_event(dcp->connector);
+			disconnected_hpd_event(dcp->connectors[0]);
 			dcp_dptx_disconnect(dcp, 0);
 		}
 	}
@@ -986,13 +1005,11 @@ static int dcp_comp_bind(struct device *dev, struct device *main, void *data)
 
 	of_property_read_u32(dev->of_node, "apple,dcp-index",
 					   &dcp->index);
-	of_property_read_u32(dev->of_node, "apple,dptx-phy",
-					   &dcp->dptx_phy);
 	of_property_read_u32(dev->of_node, "apple,dptx-die",
 					   &dcp->dptx_die);
-	if (dcp->index || dcp->dptx_phy || dcp->dptx_die)
-		dev_info(dev, "DCP index:%u dptx target phy: %u dptx die: %u\n",
-			 dcp->index, dcp->dptx_phy, dcp->dptx_die);
+	if (dcp->index || dcp->dptx_die)
+		dev_info(dev, "DCP index:%u dptx die: %u\n",
+			 dcp->index, dcp->dptx_die);
 	mutex_init(&dcp->hpd_mutex);
 
 	if (!show_notch)
@@ -1282,7 +1299,7 @@ static int dcp_platform_suspend(struct device *dev)
 
 	if (dcp->hdmi_hpd_irq) {
 		disable_irq(dcp->hdmi_hpd_irq);
-		disconnected_hpd_event(dcp->connector);
+		disconnected_hpd_event(dcp->connectors[0]);
 		dcp_dptx_disconnect(dcp, 0);
 	}
 	/*

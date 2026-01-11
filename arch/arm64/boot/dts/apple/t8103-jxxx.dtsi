@@ -77,6 +77,9 @@
 			power-role = "dual";
 			data-role = "dual";
 
+
+			displayport = <&dcpext_conn0>;
+
 			ports {
 				#address-cells = <1>;
 				#size-cells = <0>;
@@ -108,10 +111,8 @@
 			power-role = "dual";
 			data-role = "dual";
 
-#ifdef ENABLE_DCPEXT_TYPEC
-			/* hacks */
-			displayport = <&dcpext>;
-#endif
+
+			displayport = <&dcpext_conn1>;
 
 			ports {
 				#address-cells = <1>;
@@ -155,7 +156,7 @@
 	apple,connector-type = "DP";
 
 	/* hacks */
-	apple,dptx-phy = <1>;
+	/*apple,dptx-phy = <1>;*/
 	phys = <&atcphy1 PHY_TYPE_DP>;
 	phy-names = "dp-phy";
 	mux-controls = <&atcphy1_xbar 0>;

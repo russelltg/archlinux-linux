@@ -33,6 +33,8 @@ struct apple_connector {
 	struct dcp_chunks timing_elements;
 	struct dcp_chunks display_attributes;
 	struct dcp_chunks transport;
+
+	u32 dptx_phy;
 };
 
 #define to_apple_connector(x) container_of(x, struct apple_connector, base)

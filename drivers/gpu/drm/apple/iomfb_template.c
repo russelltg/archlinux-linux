@@ -598,7 +598,7 @@ static u8 dcpep_cb_prop_end(struct apple_dcp *dcp,
 	u8 resp = dcpep_process_chunks(dcp, req);
 
 	/* move chunked data to connector to provide it via debugfs */
-	dcp_connector_update_dict(dcp->connector, req->key, &dcp->chunks);
+	dcp_connector_update_dict(dcp->connectors[0], req->key, &dcp->chunks);
 	dcp->chunks.data = NULL;
 	dcp->chunks.length = 0;
 
@@ -802,7 +802,7 @@ static void dcp_on_set_parameter(struct apple_dcp *dcp, void *out, void *cookie)
 void DCP_FW_NAME(iomfb_poweron)(struct apple_dcp *dcp)
 {
 	struct dcp_wait_cookie *cookie;
-	int ret;
+	int ret, i;
 	u32 handle;
 	dev_info(dcp->dev, "dcp_poweron() starting\n");
 
@@ -831,8 +831,10 @@ void DCP_FW_NAME(iomfb_poweron)(struct apple_dcp *dcp)
 	else if (ret > 0)
 		dev_info(dcp->dev, "dcp_set_power_state_req returned, %d ms remaining\n", jiffies_to_msecs(ret));
 	if (ret <= 0)
-		drm_connector_set_link_status_property(&dcp->connector->base,
-						       DRM_MODE_LINK_STATUS_BAD);
+		for (i = 0; i < ARRAY_SIZE(dcp->connectors); i++)
+			if (dcp->connectors[i])
+				drm_connector_set_link_status_property(&dcp->connectors[i]->base,
+									DRM_MODE_LINK_STATUS_BAD);
 
 	kref_put(&cookie->refcount, release_wait_cookie);;
 
@@ -1002,7 +1004,7 @@ void DCP_FW_NAME(iomfb_sleep)(struct apple_dcp *dcp)
 
 static void dcpep_cb_hotplug(struct apple_dcp *dcp, u64 *connected)
 {
-	struct apple_connector *connector = dcp->connector;
+	struct apple_connector *connector = dcp->connectors[0];
 
 	/* DCP issues hotplug_gated callbacks after SetPowerState() calls on
 	 * devices with display (macbooks, imacs). This must not result in
@@ -1167,7 +1169,7 @@ static void do_swap(struct apple_dcp *dcp, void *data, void *cookie)
 {
 	struct dcp_swap_start_req start_req = { 0 };
 
-	if (dcp->connector && dcp->connector->connected)
+	if (dcp->connectors[0] && dcp->connectors[0]->connected)
 		dcp_swap_start(dcp, false, &start_req, dcp_swap_started, NULL);
 	else
 		dcp_drm_crtc_vblank(dcp->crtc);
@@ -1426,7 +1428,7 @@ static void res_is_main_display(struct apple_dcp *dcp, void *out, void *cookie)
 
 	dcp->main_display = result != 0;
 
-	connector = dcp->connector;
+	connector = dcp->connectors[0];
 	if (connector) {
 		connector->connected = dcp->nr_modes > 0;
 		schedule_work(&connector->hotplug_wq);

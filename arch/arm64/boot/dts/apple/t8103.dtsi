@@ -682,6 +682,13 @@
 					};
 				};
 			};
+
+			connectors {
+				dcp_conn0: connector@0 {
+					reg = <0>;
+					apple,dptx-phy = <0>;
+				};
+			};
 		};
 
 		display: display-subsystem {
@@ -1481,6 +1488,17 @@
 					dcpext_audio: endpoint {
 						remote-endpoint = <&dpaudio1_dcp>;
 					};
+				};
+			};
+
+			connectors {
+				dcpext_conn0: connector@0 {
+					reg = <0>;
+					apple,dptx-phy = <0>;
+				};
+				dcpext_conn1: connector@1 {
+					reg = <1>;
+					apple,dptx-phy = <1>;
 				};
 			};
 		};

@@ -120,7 +120,7 @@ struct apple_dcp {
 	struct iommu_domain *iommu_dom;
 	struct apple_rtkit *rtk;
 	struct apple_crtc *crtc;
-	struct apple_connector *connector;
+	struct apple_connector *connectors[2];
 
 	struct apple_dcp_hw_data hw;
 
@@ -261,7 +261,6 @@ struct apple_dcp {
 
 	struct mutex hpd_mutex;
 
-	u32 dptx_phy;
 	u32 dptx_die;
 	int hdmi_hpd_irq;
 };

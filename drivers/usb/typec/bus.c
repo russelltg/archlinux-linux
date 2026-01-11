@@ -497,6 +497,7 @@ static void typec_altmode_remove_links(struct altmode *alt)
 
 static int typec_probe(struct device *dev)
 {
+	pr_info("Probing typec altmode device\n");
 	struct typec_altmode_driver *drv = to_altmode_driver(dev->driver);
 	struct typec_altmode *adev = to_typec_altmode(dev);
 	struct altmode *altmode = to_altmode(adev);

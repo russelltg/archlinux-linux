@@ -856,6 +856,9 @@ static void cd321x_update_work(struct work_struct *work)
 	/* Launch the USB role switch */
 	usb_role_switch_set_role(tps->role_sw, new_role);
 
+	pr_info("%s: connected: %d, role: %s, connector_fwnode=%p, dp_hpd=%i\n", __func__,
+		new_connected, usb_role_string(new_role),
+		cd321x->connector_fwnode, dp_hpd);
 	if (cd321x->connector_fwnode && dp_hpd)
 		drm_connector_oob_hotplug_event(cd321x->connector_fwnode, connector_status_connected);
 

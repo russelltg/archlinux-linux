@@ -88,13 +88,24 @@ static void apple_connector_oob_hotplug(struct drm_connector *connector,
 					enum drm_connector_status status)
 {
 	struct apple_connector *apple_connector = to_apple_connector(connector);
+	struct apple_dcp *dcp = platform_get_drvdata(apple_connector->dcp);
+	int i;
 
-	printk("#### oob_hotplug status:0x%x ####\n", (u32)status);
+	for (i = 0; i < ARRAY_SIZE(dcp->connectors); i++) {
+		if (dcp->connectors[i] == apple_connector)
+		    break;
+	}
+	if (i == ARRAY_SIZE(dcp->connectors)) {
+		pr_err("oob_hotplug: connector not found in dcp\n");
+		return;
+	}
+
+	printk("#### oob_hotplug status:0x%x [phy=%d] port=[%d] ####\n", (u32)status, apple_connector->dptx_phy, i);
 
 	if (status == connector_status_connected)
-		dcp_dptx_connect_oob(apple_connector->dcp, 0);
+		dcp_dptx_connect_oob(apple_connector->dcp, i, apple_connector->dptx_phy);
 	else if (status == connector_status_disconnected)
-		dcp_dptx_disconnect_oob(apple_connector->dcp, 0);
+		dcp_dptx_disconnect_oob(apple_connector->dcp, i, apple_connector->dptx_phy);
 	else
 		dev_err(&apple_connector->dcp->dev, "unexpected connector status"
 			":0x%x in oob_hotplug event\n", (u32)status);
@@ -262,15 +273,50 @@ static const struct drm_crtc_helper_funcs apple_crtc_helper_funcs = {
 	.mode_fixup		= dcp_crtc_mode_fixup,
 };
 
+static struct apple_connector *apple_probe_per_connector(struct drm_device *drm, struct device_node *of, struct platform_device *dcp) {
+	struct apple_connector *connector;
+	int ret;
+
+	connector = kzalloc(sizeof(*connector), GFP_KERNEL);
+	mutex_init(&connector->chunk_lock);
+	drm_connector_helper_add(&connector->base,
+				 &apple_connector_helper_funcs);
+
+	if (of) {
+		of_property_read_u32(of, "apple,dptx-phy",
+						&connector->dptx_phy);
+		connector->base.fwnode = fwnode_handle_get(&of->fwnode);
+
+		dev_info(&dcp->dev, "Found connector with DPTX phy %d\n",
+				connector->dptx_phy);
+	} else {
+		dev_info(&dcp->dev, "Found connector without DPTX phy\n");
+	}
+
+	ret = drm_connector_init(drm, &connector->base, &apple_connector_funcs,
+				 dcp_get_connector_type(dcp));
+	if (ret)
+		return ERR_PTR(ret);
+
+	connector->base.polled = DRM_CONNECTOR_POLL_HPD;
+	connector->connected = false;
+	connector->dcp = dcp;
+
+	INIT_WORK(&connector->hotplug_wq, dcp_hotplug);
+
+	return connector;
+}
+
 static int apple_probe_per_dcp(struct device *dev,
 			       struct drm_device *drm,
 			       struct platform_device *dcp,
 			       int num, bool dcp_ext)
 {
 	struct apple_crtc *crtc;
-	struct apple_connector *connector;
 	struct apple_encoder *enc;
+	struct apple_connector *connector;
 	struct drm_plane *planes[DCP_MAX_PLANES];
+	struct device_node *connectors_node;
 	int ret, i;
 	int immutable_zpos = 0;
 
@@ -316,30 +362,40 @@ static int apple_probe_per_dcp(struct device *dev,
                 return PTR_ERR(enc);
 	enc->base.possible_crtcs = drm_crtc_mask(&crtc->base);
 
-	connector = kzalloc(sizeof(*connector), GFP_KERNEL);
-	mutex_init(&connector->chunk_lock);
-	drm_connector_helper_add(&connector->base,
-				 &apple_connector_helper_funcs);
 
-	// HACK:
-	if (dcp_ext)
-		connector->base.fwnode = fwnode_handle_get(dcp->dev.fwnode);
+	connectors_node = of_get_child_by_name(dcp->dev.of_node, "connectors");
+	if (!connectors_node) {
+		connector = apple_probe_per_connector(drm, NULL, dcp);
+		if (IS_ERR(connector))
+			return PTR_ERR(connector);
+		dcp_link(dcp, crtc, connector, 0);
+		ret = drm_connector_attach_encoder(&connector->base, &enc->base);
+		if (ret) {
+			pr_info("Failed to attach connector to encoder: %d\n", ret);
+			return ret;
+		}
+	} else {
+		struct device_node *child;
+		int conn_id = 0;
 
-	ret = drm_connector_init(drm, &connector->base, &apple_connector_funcs,
-				 dcp_get_connector_type(dcp));
-	if (ret)
-		return ret;
-
-	connector->base.polled = DRM_CONNECTOR_POLL_HPD;
-	connector->connected = false;
-	connector->dcp = dcp;
-
-	INIT_WORK(&connector->hotplug_wq, dcp_hotplug);
+		for_each_child_of_node(connectors_node, child) {
+			connector = apple_probe_per_connector(drm, child, dcp);
+			if (IS_ERR(connector))
+				return PTR_ERR(connector);
+			dcp_link(dcp, crtc, connector, conn_id);
+			ret = drm_connector_attach_encoder(&connector->base, &enc->base);
+			if (ret) {
+				pr_info("Failed to attach connector to encoder: %d\n", ret);
+				return ret;
+			}
+			conn_id++;
+		}
+		of_node_put(connectors_node);
+	}
 
 	crtc->dcp = dcp;
-	dcp_link(dcp, crtc, connector);
 
-	return drm_connector_attach_encoder(&connector->base, &enc->base);
+	return 0;
 }
 
 static int apple_get_fb_resource(struct device *dev, const char *name,
